@@ -78,7 +78,7 @@ fun SettingsScreen() {
             Panel {
                 Label("Guard")
                 Spacer(Modifier.height(8.dp))
-                ToggleRow("Show overlay in payment apps", "A short pause with your numbers", s.guardEnabled) { v ->
+                ToggleRow("Pause card in payment apps", "A short pause with your numbers", s.guardEnabled) { v ->
                     Store.update { it.copy(guardEnabled = v) }
                 }
                 Spacer(Modifier.height(8.dp))

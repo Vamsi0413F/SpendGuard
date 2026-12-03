@@ -1,21 +1,22 @@
 package com.vamsi.spendguard.service
 
-import android.accessibilityservice.AccessibilityService
-import android.graphics.PixelFormat
+import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
-import android.view.WindowManager
-import android.view.accessibility.AccessibilityEvent
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import com.vamsi.spendguard.data.AppSettings
 import com.vamsi.spendguard.data.GuardMode
 import com.vamsi.spendguard.data.Store
 import com.vamsi.spendguard.logic.Budget
@@ -24,43 +25,12 @@ import com.vamsi.spendguard.logic.money
 import com.vamsi.spendguard.ui.Pal
 
 /**
- * Watches which app is in front. When a guarded payment app opens, shows a bottom card with the
- * remaining weekly allowance. It never reads screen content (canRetrieveWindowContent = false).
+ * The pause card. It is a normal screen of this app that slides up when a guarded payment app
+ * opens, so no accessibility service and no window drawn over the payment app is needed.
  */
-class GuardService : AccessibilityService() {
+class GuardActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
-    private var overlay: View? = null
-    private var shownFor: String? = null
     private var countdown: Runnable? = null
-
-    private val wm get() = getSystemService(WINDOW_SERVICE) as WindowManager
-
-    override fun onAccessibilityEvent(e: AccessibilityEvent?) {
-        if (e == null || e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        val pkg = e.packageName?.toString() ?: return
-        if (pkg == packageName || pkg == "com.android.systemui" ||
-            pkg.contains("inputmethod") || pkg.contains("keyboard")
-        ) return
-
-        Store.init(this)
-        val s = Store.settings.value
-        if (pkg in s.guardApps) {
-            Store.rollWeek()
-            if (!s.guardEnabled || !s.onboarded) return
-            if (System.currentTimeMillis() < s.passUntil) return
-            if (shownFor == pkg && overlay != null) return
-            show(pkg)
-        } else {
-            hide()
-        }
-    }
-
-    override fun onInterrupt() = hide()
-
-    override fun onDestroy() {
-        hide()
-        super.onDestroy()
-    }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -77,17 +47,47 @@ class GuardService : AccessibilityService() {
         if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
     }
 
-    private fun show(pkg: String) {
-        hide()
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Store.init(this)
         val s = Store.settings.value
-        val sn = Budget.snap(s, Store.txns.value, System.currentTimeMillis())
+        if (System.currentTimeMillis() < s.passUntil) {
+            finishAndRemoveTask()
+            return
+        }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = goHome()
+        })
+        val (root, card) = build(s)
+        setContentView(root)
+
+        card.translationY = dp(420).toFloat()
+        card.alpha = 0f
+        card.animate().translationY(0f).alpha(1f).setDuration(320)
+            .setInterpolator(DecelerateInterpolator(2f)).start()
+        root.alpha = 0f
+        root.animate().alpha(1f).setDuration(200).start()
+    }
+
+    override fun onDestroy() {
+        countdown?.let { handler.removeCallbacks(it) }
+        super.onDestroy()
+    }
+
+    private fun goHome() {
+        startActivity(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        finishAndRemoveTask()
+    }
+
+    private fun build(s: AppSettings): Pair<FrameLayout, View> {
+        val now = System.currentTimeMillis()
+        val sn = Budget.snap(Budget.roll(s, Store.txns.value, now), Store.txns.value, now)
         val strict = s.mode == GuardMode.STRICT && sn.left <= 0.0
         val accent = when (sn.level) { Level.GOOD -> Pal.Good; Level.WARN -> Pal.Warn; Level.BAD -> Pal.Bad }
 
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(0xCC03100B.toInt())
-            isClickable = true
-        }
+        val root = FrameLayout(this).apply { setBackgroundColor(0xCC03100B.toInt()) }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = pill(Pal.Card.toArgb(), Pal.Stroke.toArgb(), 28)
@@ -105,7 +105,6 @@ class GuardService : AccessibilityService() {
             14f, Pal.Muted,
         ).apply { setPadding(0, dp(2), 0, dp(14)) })
 
-        // progress bar
         val used = if (sn.budget > 0) (sn.spent / sn.budget).toFloat().coerceIn(0f, 1f) else 1f
         card.addView(LinearLayout(this).apply {
             weightSum = 1f
@@ -120,15 +119,13 @@ class GuardService : AccessibilityService() {
             13f, Pal.Text,
         ).apply { setPadding(0, dp(14), 0, dp(20)) })
 
-        // primary: walk away
         val primary = label(if (strict) "Go back" else "Not now", 16f, Pal.Bg, true).apply {
             gravity = Gravity.CENTER
             background = pill(Pal.Good.toArgb())
-            setOnClickListener { performGlobalAction(GLOBAL_ACTION_HOME); hide() }
+            setOnClickListener { goHome() }
         }
         card.addView(primary, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(54)))
 
-        // secondary: continue after a short wait
         var left = if (strict) 15 else 5
         val base = if (strict) "Emergency unlock" else "Pay anyway"
         val secondary = label("$base ($left)", 15f, Pal.Text, true).apply {
@@ -139,7 +136,7 @@ class GuardService : AccessibilityService() {
             setOnClickListener {
                 val minutes = if (strict) 5 else 3
                 Store.update { it.copy(passUntil = System.currentTimeMillis() + minutes * 60_000L) }
-                hide()
+                finishAndRemoveTask() // drops back to the payment app underneath
             }
         }
         card.addView(secondary, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(50)).apply {
@@ -164,32 +161,7 @@ class GuardService : AccessibilityService() {
 
         root.addView(card, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM,
-        ).apply { setMargins(dp(12), 0, dp(12), dp(16)) })
-
-        val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT,
-        )
-        runCatching { wm.addView(root, lp) }.onFailure { return }
-        overlay = root
-        shownFor = pkg
-
-        card.translationY = dp(420).toFloat()
-        card.alpha = 0f
-        card.animate().translationY(0f).alpha(1f).setDuration(320)
-            .setInterpolator(DecelerateInterpolator(2f)).start()
-        root.alpha = 0f
-        root.animate().alpha(1f).setDuration(200).start()
-    }
-
-    private fun hide() {
-        countdown?.let { handler.removeCallbacks(it) }
-        countdown = null
-        overlay?.let { v -> runCatching { wm.removeView(v) } }
-        overlay = null
-        shownFor = null
+        ).apply { setMargins(dp(12), 0, dp(12), dp(28)) })
+        return root to card
     }
 }

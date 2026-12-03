@@ -1,7 +1,13 @@
 package com.vamsi.spendguard
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import com.vamsi.spendguard.service.GuardWatcher
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -37,10 +43,22 @@ class MainActivity : ComponentActivity() {
         setContent { SpendGuardTheme { Root() } }
     }
 
+    private val notifPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private var askedNotif = false
+
     override fun onResume() {
         super.onResume()
         Store.rollWeek()
         Store.resumeTick.value = Store.resumeTick.value + 1
+        // Starts the background watcher once Usage Access has been granted.
+        GuardWatcher.ensureRunning(this)
+        if (Build.VERSION.SDK_INT >= 33 && !askedNotif && Store.settings.value.onboarded &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            askedNotif = true
+            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 }
 

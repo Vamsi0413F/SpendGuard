@@ -2,6 +2,7 @@ package com.vamsi.spendguard.data
 
 import android.content.Context
 import com.vamsi.spendguard.logic.Budget
+import com.vamsi.spendguard.widget.WidgetUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -40,12 +41,14 @@ object Store {
 
     private fun persistSettings() {
         prefs().edit().putString("settings", settings.value.toJson().toString()).apply()
+        app?.let { runCatching { WidgetUpdater.refreshAll(it) } }
     }
 
     private fun persistTxns() {
         val a = JSONArray()
         txns.value.forEach { a.put(it.toJson()) }
         file().writeText(a.toString())
+        app?.let { runCatching { WidgetUpdater.refreshAll(it) } }
     }
 
     @Synchronized

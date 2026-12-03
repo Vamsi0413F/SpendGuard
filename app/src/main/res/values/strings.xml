@@ -1,4 +1,6 @@
 <resources>
     <string name="app_name">SpendGuard</string>
-    <string name="guard_desc">SpendGuard shows your remaining weekly allowance when you open a payment app. It only checks which app is in front. It never reads what is on screen.</string>
+    <string name="widget_left_desc">A ring showing what you can still spend this week.</string>
+    <string name="widget_week_desc">Amount left plus a Monday to Sunday spending chart.</string>
+    <string name="widget_bar_desc">A slim bar with what is left and your balance above the minimum.</string>
 </resources>
