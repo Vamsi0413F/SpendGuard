@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">SpendGuard</string>
+    <string name="guard_desc">SpendGuard shows your remaining weekly allowance when you open a payment app. It only checks which app is in front. It never reads what is on screen.</string>
+</resources>
